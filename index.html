@@ -181,49 +181,68 @@ const modeBtn = document.getElementById('modeBtn');
 const themeBtn = document.getElementById('themeBtn');
 const basicKeys = document.getElementById('basic');
 const sciKeys = document.getElementById('sci');
+const angle = document.getElementById('angle');
 
-let input = '0', lastAnswer = '', error = false;
+let input = '0';
+let lastAnswer = '';
+let error = false;
 let degree = true;
 
-// Math Helper Object
+const operators = ['+', '−', '×', '÷', '^'];
+
 const M = {
   sin: x => degree ? Math.sin(x * Math.PI / 180) : Math.sin(x),
+
   cos: x => degree ? Math.cos(x * Math.PI / 180) : Math.cos(x),
-  tan: x => degree ? Math.tan(x * Math.PI / 180) : Math.tan(x),
-  asin: x => degree ? Math.asin(x) * 180 / Math.PI : Math.asin(x),
-  acos: x => degree ? Math.acos(x) * 180 / Math.PI : Math.acos(x),
-  atan: x => degree ? Math.atan(x) * 180 / Math.PI : Math.atan(x),
-  pi: Math.PI, 
+
+  tan: x => {
+    const r = degree ? x * Math.PI / 180 : x;
+    const c = Math.cos(r);
+
+    if (Math.abs(c) < 1e-12) return NaN;
+
+    return Math.tan(r);
+  },
+
+  asin: x => {
+    if (x < -1 || x > 1) return NaN;
+    return degree
+      ? Math.asin(x) * 180 / Math.PI
+      : Math.asin(x);
+  },
+
+  acos: x => {
+    if (x < -1 || x > 1) return NaN;
+    return degree
+      ? Math.acos(x) * 180 / Math.PI
+      : Math.acos(x);
+  },
+
+  atan: x => degree
+    ? Math.atan(x) * 180 / Math.PI
+    : Math.atan(x),
+
+  pi: Math.PI,
   e: Math.E,
+
   factorial: n => {
-    if (n < 0 || !Number.isInteger(n)) return NaN;
-    let r = 1; for (let i = 2; i <= n; i++) r *= i; return r;
+    if (!Number.isInteger(n) || n < 0 || n > 170) {
+      return NaN;
+    }
+
+    let result = 1;
+
+    for (let i = 2; i <= n; i++) {
+      result *= i;
+    }
+
+    return result;
   }
 };
 
 function update() {
   display.textContent = input;
   display.classList.toggle('error', error);
-}
-
-function press(v) {
-  if (error) { input = ''; error = false; }
-  
-  // If user starts typing after a calculation, clear result
-  if (lastAnswer !== '' && !isNaN(v)) {
-    input = v;
-    lastAnswer = '';
-  } else {
-    if (input === '0' && v !== '.') input = '';
-    input += v;
-  }
-  update();
-}
-
-function back() {
-  if (error) { clearAll(); return; }
-  input = input.length > 1 ? input.slice(0, -1) : '0';
-  update();
 }
 
 function clearAll() {
@@ -234,71 +253,286 @@ function clearAll() {
   update();
 }
 
+function isOperator(value) {
+  return operators.includes(value);
+}
+
+function press(value) {
+
+  if (error) {
+    input = '0';
+    error = false;
+  }
+
+  // Start a new expression after answer
+  if (
+    lastAnswer &&
+    (
+      /^[0-9]$/.test(value) ||
+      value === '.' ||
+      value === '(' ||
+      value === 'π' ||
+      value === 'e' ||
+      ['sin','cos','tan','asin','acos','atan'].includes(value)
+    )
+  ) {
+    input = '';
+    lastAnswer = '';
+  }
+
+  // Prevent multiple operators
+  if (
+    isOperator(value) &&
+    isOperator(input.slice(-1))
+  ) {
+    input = input.slice(0, -1);
+  }
+
+  // Prevent multiple decimal points in same number
+  if (value === '.') {
+
+    const currentNumber =
+      input.split(/[+\-×÷^()]/).pop();
+
+    if (currentNumber.includes('.')) {
+      return;
+    }
+  }
+
+  // Avoid leading zeroes
+  if (input === '0' && /^[0-9]$/.test(value)) {
+    input = value;
+  }
+  else if (input === '0' && value !== '.') {
+    input = '';
+    input += value;
+  }
+  else {
+    input += value;
+  }
+
+  update();
+}
+
+function back() {
+
+  if (error) {
+    clearAll();
+    return;
+  }
+
+  if (lastAnswer) {
+    clearAll();
+    return;
+  }
+
+  input =
+    input.length > 1
+      ? input.slice(0, -1)
+      : '0';
+
+  update();
+}
+
+function validateExpression(expr) {
+
+  const allowed =
+    /^[0-9+\-*/().,\s^piefactorialsincostanacodrn]+$/i;
+
+  return allowed.test(expr);
+}
+
 function compute() {
+
   try {
+
     let expr = input
       .replace(/π/g, 'pi')
       .replace(/×/g, '*')
       .replace(/÷/g, '/')
       .replace(/−/g, '-')
       .replace(/\^/g, '**')
-      // Factorial handling: finds numbers or bracketed expressions followed by !
-      .replace(/(\d+(\.\d+)?|\((?:[^()]+|\([^()]*\))*\))!/g, 'factorial($1)');
 
-    // Map math functions to M object
+      // number factorial
+      .replace(/(\d+)!/g, 'factorial($1)');
+
+    if (!validateExpression(expr)) {
+      throw new Error('Invalid expression');
+    }
+
     const fnNames = Object.keys(M);
-    const fn = new Function(...fnNames, `return ${expr}`);
-    const res = fn(...Object.values(M));
 
-    if (isNaN(res) || !isFinite(res)) throw new Error();
+    const fn = new Function(
+      ...fnNames,
+      `"use strict"; return (${expr});`
+    );
+
+    const result = fn(...Object.values(M));
+
+    if (!isFinite(result) || isNaN(result)) {
+      throw new Error();
+    }
 
     historyEl.textContent = `${input} =`;
-    input = String(Number(res.toFixed(10)));
+
+    input = String(
+      Number(result.toFixed(12))
+    );
+
     lastAnswer = input;
-  } catch (e) {
+    error = false;
+
+  }
+  catch {
+
     input = 'Error';
     error = true;
   }
+
   update();
 }
 
-// Global Click Listener
+// Click Handling
+
 document.addEventListener('click', e => {
-  if (!e.target.classList.contains('key')) return;
-  const v = e.target.textContent;
 
-  if (v === 'AC') clearAll();
-  else if (v === '←') back();
-  else if (v === '=') compute();
-  else if (['sin', 'cos', 'tan', 'asin', 'acos', 'atan'].includes(v)) press(v + '(');
-  else press(v);
+  if (!e.target.classList.contains('key')) {
+    return;
+  }
+
+  const value = e.target.textContent;
+
+  if (value === 'AC') {
+    clearAll();
+  }
+  else if (value === '←') {
+    back();
+  }
+  else if (value === '=') {
+    compute();
+  }
+  else if (
+    ['sin','cos','tan','asin','acos','atan']
+      .includes(value)
+  ) {
+    press(value + '(');
+  }
+  else {
+    press(value);
+  }
 });
 
-// Tab Switching
-document.querySelectorAll('.tab').forEach(t => {
-  t.onclick = () => {
-    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
-    t.classList.add('active');
-    const isBasic = t.dataset.tab === 'basic';
-    basicKeys.classList.toggle('hidden', !isBasic);
-    sciKeys.classList.toggle('hidden', isBasic);
-  };
+// Tabs
+
+document.querySelectorAll('.tab').forEach(tab => {
+
+  tab.addEventListener('click', () => {
+
+    document
+      .querySelectorAll('.tab')
+      .forEach(t => t.classList.remove('active'));
+
+    tab.classList.add('active');
+
+    const basicMode =
+      tab.dataset.tab === 'basic';
+
+    basicKeys.classList.toggle(
+      'hidden',
+      !basicMode
+    );
+
+    sciKeys.classList.toggle(
+      'hidden',
+      basicMode
+    );
+  });
 });
 
-// Toggle Degree/Radian
-modeBtn.onclick = () => {
+// DEG / RAD
+
+modeBtn.addEventListener('click', () => {
+
   degree = !degree;
-  const label = degree ? 'DEG' : 'RAD';
+
+  const label = degree
+    ? 'DEG'
+    : 'RAD';
+
   angle.textContent = label;
   modeBtn.textContent = label;
-};
+});
 
-// Toggle Dark/Light Theme
-themeBtn.onclick = () => {
-  const isLight = document.body.dataset.theme === 'light';
-  document.body.dataset.theme = isLight ? 'dark' : 'light';
-  themeBtn.textContent = isLight ? 'Light Mode' : 'Dark Mode';
-};
+// Theme
+
+themeBtn.addEventListener('click', () => {
+
+  const light =
+    document.body.dataset.theme === 'light';
+
+  document.body.dataset.theme =
+    light ? 'dark' : 'light';
+
+  themeBtn.textContent =
+    light
+      ? 'Light Mode'
+      : 'Dark Mode';
+});
+
+// Keyboard Support
+
+document.addEventListener('keydown', e => {
+
+  const key = e.key;
+
+  if (/^[0-9]$/.test(key)) {
+    press(key);
+  }
+
+  else if (key === '.') {
+    press('.');
+  }
+
+  else if (key === '+') {
+    press('+');
+  }
+
+  else if (key === '-') {
+    press('−');
+  }
+
+  else if (key === '*') {
+    press('×');
+  }
+
+  else if (key === '/') {
+    e.preventDefault();
+    press('÷');
+  }
+
+  else if (key === '(' || key === ')') {
+    press(key);
+  }
+
+  else if (key === '^') {
+    press('^');
+  }
+
+  else if (key === 'Enter') {
+    e.preventDefault();
+    compute();
+  }
+
+  else if (key === 'Backspace') {
+    back();
+  }
+
+  else if (key === 'Escape') {
+    clearAll();
+  }
+});
+
+update();
 </script>
 </body>
 </html>
